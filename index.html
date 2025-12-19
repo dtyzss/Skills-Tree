@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>无限画布技能树系统（支持框选与关联高亮）</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div class="app-container">
+        <!-- 左侧功能菜单 -->
+        <div class="sidebar">
+            <!-- 画布管理 -->
+            <div class="canvas-management">
+                <h4>画布管理</h4>
+                <select id="canvasSelector" class="form-control"></select>
+                <button id="createCanvasBtn" class="btn btn-secondary">新建画布</button>
+                <button id="renameCanvasBtn" class="btn btn-secondary">重命名画布</button>
+                <button id="deleteCanvasBtn" class="btn btn-danger">删除当前画布</button>
+                <div id="currentCanvasName" style="margin-top: 8px; font-size: 13px; color: #666;"></div>
+            </div>
+
+            <!-- 核心功能 -->
+            <div class="core-functions">
+                <h4>核心功能</h4>
+                <button id="addSkillBtn" class="btn btn-primary">添加新技能</button>
+                <button id="exportBtn" class="btn btn-secondary">导出当前画布</button>
+                <button id="importBtn" class="btn btn-secondary">导入数据</button>
+                <input type="file" id="importFile" accept=".json" style="display: none;">
+                <button id="clearAllBtn" class="btn btn-danger">清空当前画布</button>
+            </div>
+
+            <!-- 统计面板 -->
+            <div class="stats-panel">
+                <h4>技能统计</h4>
+                <div class="stats-item">
+                    <span>总技能数：</span>
+                    <span id="totalSkills">0</span>
+                </div>
+                <div class="stats-item">
+                    <span>已掌握：</span>
+                    <span id="completedSkills">0</span>
+                </div>
+                <div class="stats-item">
+                    <span>完成率：</span>
+                    <span id="completionRate">0%</span>
+                </div>
+                <div class="stats-item">
+                    <span>平均等级：</span>
+                    <span id="avgCompletion">0星</span>
+                </div>
+                <div class="stats-item">
+                    <span>锁定技能：</span>
+                    <span id="lockedSkills">0</span>
+                </div>
+                <div class="stats-item">
+                    <span>关联技能：</span>
+                    <span id="relatedSkillsCount">0</span>
+                </div>
+            </div>
+
+            <!-- 关联高亮控制 -->
+            <div class="highlight-controls">
+                <h4>关联高亮</h4>
+                <button id="toggleHighlightBtn" class="btn btn-secondary">切换高亮模式</button>
+                <div class="highlight-legend">
+                    <div class="legend-item">
+                        <span class="legend-color" style="background-color: #FF9800;"></span>
+                        <span>当前选中</span>
+                    </div>
+                    <div class="legend-item">
+                        <span class="legend-color" style="background-color: #9C27B0;"></span>
+                        <span>关联技能</span>
+                    </div>
+                    <div class="legend-item">
+                        <span class="legend-color" style="background-color: #4CAF50;"></span>
+                        <span>已掌握</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 画布控制 -->
+            <div class="canvas-control-buttons">
+                <h4>画布控制</h4>
+                <button id="resetViewBtn" class="btn btn-secondary">重置视图</button>
+                <button id="showAllNodesBtn" class="btn btn-secondary">显示所有节点</button>
+                <button id="centerSelectedNodeBtn" class="btn btn-secondary">居中选中节点</button>
+            </div>
+        </div>
+
+        <!-- 右侧画布区域 -->
+        <div class="canvas-wrapper">
+            <div id="canvasContainer">
+                <div id="skillCanvas"></div>
+                <!-- 框选区域容器（新增） -->
+                <div id="selectionBox" class="selection-box"></div>
+            </div>
+
+            <!-- 缩放控制 -->
+            <div class="canvas-controls">
+                <button id="zoomOutBtn" class="btn btn-secondary">-</button>
+                <div class="zoom-control">
+                    <input type="range" id="zoomSlider" min="0.5" max="2" step="0.1" value="1">
+                    <span id="zoomValue">100%</span>
+                </div>
+                <button id="zoomInBtn" class="btn btn-secondary">+</button>
+            </div>
+
+            <!-- 技能信息面板 -->
+            <div class="skill-info-panel" id="skillInfo">
+                <div class="skill-info-header">
+                    <h3>技能详情</h3>
+                    <button id="toggleInfoPanel" class="btn-icon">◀</button>
+                </div>
+                <div class="skill-info-content">
+                    <p style="text-align: center; color: #666; padding: 20px 0;">点击一个技能查看详情</p>
+                </div>
+            </div>
+
+            <!-- 快捷操作面板 -->
+            <div class="quick-actions">
+                <button id="quickEditBtn" class="quick-btn" title="编辑选中技能">✏️</button>
+                <button id="quickUpgradeBtn" class="quick-btn" title="升级选中技能">⬆️</button>
+                <button id="quickDeleteBtn" class="quick-btn" title="删除选中技能">🗑️</button>
+                <button id="highlightRelatedBtn" class="quick-btn" title="高亮关联技能">🔗</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 模态框（原有） -->
+    <div id="skillModal" class="modal">
+        <div class="modal-content">
+            <span class="modal-close" id="closeModal">&times;</span>
+            <div class="modal-header">
+                <h2 id="modalTitle">添加新技能</h2>
+            </div>
+            <form id="addSkillForm">
+                <input type="hidden" id="skillId">
+                <div class="form-group">
+                    <label for="skillName">技能名称：</label>
+                    <input type="text" id="skillName" class="form-control" required>
+                </div>
+                <div class="form-group">
+                    <label for="skillDescription">技能描述：</label>
+                    <textarea id="skillDescription" class="form-control" rows="3"></textarea>
+                </div>
+                <div class="form-group">
+                    <label>技能图标：</label>
+                    <div class="custom-select">
+                        <div class="custom-select-trigger" id="skillIconTrigger">
+                            <span id="selectedIcon">🎯 目标</span>
+                            <span class="dropdown-arrow">▼</span>
+                        </div>
+                        <div class="custom-select-options" id="skillIconOptions"></div>
+                    </div>
+                    <input type="hidden" id="skillIconValue" value="🎯">
+                </div>
+                <div id="parentSkillsContainer" class="form-group"></div>
+                <div class="form-group">
+                    <label for="completionRateInput">掌握程度：</label>
+                    <input type="range" id="completionRateInput" min="0" max="5" step="1" value="0" class="form-control">
+                    <div id="levelText">0星 (未入门)</div>
+                </div>
+                <button type="submit" class="btn btn-primary">保存</button>
+                <button type="button" id="cancelBtn" class="btn btn-secondary">取消</button>
+            </form>
+        </div>
+    </div>
+
+    <div id="welcomeModal" class="modal" style="display: flex;">
+        <div class="modal-content">
+            <span class="modal-close" id="closeWelcomeModal">&times;</span>
+            <div class="modal-header">
+                <h2>欢迎使用无限画布技能树系统</h2>
+            </div>
+            <div style="margin: 15px 0;">
+                <p>🎉 新增功能：关联高亮与视觉增强！</p>
+                <p>✨ 操作说明：</p>
+                <ul style="margin-left: 20px; margin-top: 8px;">
+                    <li>鼠标悬停技能节点 → 显示关联技能</li>
+                    <li>点击技能 → 选中并显示详细信息</li>
+                    <li>双击技能 → 升级（如果父级已达标）</li>
+                    <li>画布空白处按住左键拖动 → 框选技能</li>
+                    <li>按住Ctrl键框选 → 累加选中</li>
+                    <li>Ctrl+点击单个技能 → 切换选中状态</li>
+                </ul>
+                <p>新增视觉增强功能：</p>
+                <ul style="margin-left: 20px; margin-top: 8px;">
+                    <li>关联技能高亮（紫色边框 + 发光效果）</li>
+                    <li>连接线视觉增强（箭头居中 + 渐变色彩）</li>
+                    <li>动画效果（悬停、选中、升级）</li>
+                    <li>快捷操作面板（右下角浮动按钮）</li>
+                    <li>可折叠技能信息面板</li>
+                </ul>
+                <p>其他核心功能：</p>
+                <ul style="margin-left: 20px; margin-top: 8px;">
+                    <li>支持创建多个独立画布管理不同技能体系</li>
+                    <li>技能节点可自由拖拽，无边界限制</li>
+                    <li>每个技能最多可设置4个父级技能</li>
+                    <li>技能解锁条件：所有父级技能达到2星</li>
+                    <li>支持导入/导出画布数据</li>
+                </ul>
+            </div>
+            <button id="startBtn" class="btn btn-primary">开始使用</button>
+        </div>
+    </div>
+
+    <div id="renameCanvasModal" class="modal">
+        <div class="modal-content">
+            <span class="modal-close" id="closeRenameModal">&times;</span>
+            <div class="modal-header">
+                <h2>重命名画布</h2>
+            </div>
+            <form id="renameCanvasForm">
+                <div class="form-group">
+                    <label for="canvasNewName">新名称：</label>
+                    <input type="text" id="canvasNewName" class="form-control" required>
+                </div>
+                <button type="submit" class="btn btn-primary">确认</button>
+                <button type="button" id="cancelRenameBtn" class="btn btn-secondary">取消</button>
+            </form>
+        </div>
+    </div>
+
+    <!-- 关联技能高亮提示 -->
+    <div id="highlightTooltip" class="highlight-tooltip">
+        <div class="tooltip-header">
+            <span>关联技能</span>
+            <button id="closeHighlightTooltip" class="tooltip-close">×</button>
+        </div>
+        <div class="tooltip-content">
+            <div id="parentSkillsList" class="related-list"></div>
+            <div id="childSkillsList" class="related-list"></div>
+        </div>
+    </div>
+
+    <script src="script.js"></script>
+</body>
+</html>
