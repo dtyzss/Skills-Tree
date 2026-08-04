@@ -45,22 +45,45 @@ body {
 
 /* ==================== 画布相关样式 ==================== */
 #canvasContainer {
+    position: relative;
     width: 100%;
     height: 100%;
     overflow: auto;
-    background-color: #f5f7fa;
-    background-image: 
-        linear-gradient(rgba(0, 0, 0, 0.05) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(0, 0, 0, 0.05) 1px, transparent 1px);
-    background-size: 20px 20px;
+    background-color: #e8ecf1;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+#canvasContainer.space-pan-ready,
+#canvasContainer.space-pan-ready * {
+    cursor: grab !important;
+}
+
+#canvasContainer.is-panning,
+#canvasContainer.is-panning * {
+    cursor: grabbing !important;
+}
+
+#canvasScaler {
+    position: relative;
+    width: 5000px;
+    height: 5000px;
 }
 
 #skillCanvas {
     width: 5000px;
     height: 5000px;
-    position: relative;
+    position: absolute;
+    left: 0;
+    top: 0;
     transform-origin: 0 0;
-    transition: transform 0.2s ease;
+    background-color: #f5f7fa;
+    background-image: 
+        linear-gradient(rgba(0, 0, 0, 0.05) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(0, 0, 0, 0.05) 1px, transparent 1px);
+    background-size: 20px 20px;
+    user-select: none;
+    -webkit-user-select: none;
 }
 
 .canvas-controls {
@@ -81,6 +104,35 @@ body {
     display: flex;
     align-items: center;
     gap: 8px;
+}
+
+/* 操作说明入口（画布左上角，避开右侧详情与底部控件） */
+.help-btn {
+    position: absolute;
+    top: 20px;
+    left: 20px;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    border: none;
+    background-color: #ffffff;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+    cursor: pointer;
+    font-size: 18px;
+    z-index: 99;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.help-btn:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+}
+
+.help-btn:active {
+    transform: translateY(0);
 }
 
 /* ==================== 功能按钮通用样式 ==================== */
@@ -267,11 +319,29 @@ body {
     border-radius: 16px;
     padding: 12px;
     cursor: pointer;
-    transition: all 0.3s ease;
+    transition: box-shadow 0.3s ease, border-color 0.3s ease, transform 0.3s ease;
     box-shadow: 0 4px 12px rgba(74, 144, 226, 0.1);
     z-index: 10;
-    min-width: 120px;
-    max-width: 200px;
+    width: 120px;
+    min-height: 140px;
+    height: auto;
+    box-sizing: border-box;
+    user-select: none;
+    -webkit-user-select: none;
+    -moz-user-select: none;
+    -ms-user-select: none;
+    -webkit-user-drag: none;
+}
+
+.skill-node .skill-name {
+    width: 100%;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+}
+
+.skill-node .skill-lock-tip {
+    flex-shrink: 0;
+    white-space: nowrap;
 }
 
 .skill-node:hover {
@@ -834,6 +904,13 @@ body {
         bottom: 10px;
         left: 10px;
         padding: 8px 10px;
+    }
+    .help-btn {
+        top: 10px;
+        left: 10px;
+        width: 36px;
+        height: 36px;
+        font-size: 16px;
     }
     .quick-actions {
         bottom: 10px;
