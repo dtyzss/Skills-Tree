@@ -3,7 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>无限画布技能树系统（支持框选与关联高亮）</title>
+    <title>技能树系统</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌳</text></svg>">
     <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -91,16 +92,21 @@
         <!-- 右侧画布区域 -->
         <div class="canvas-wrapper">
             <div id="canvasContainer">
-                <div id="skillCanvas"></div>
+                <div id="canvasScaler">
+                    <div id="skillCanvas"></div>
+                </div>
                 <!-- 框选区域容器（新增） -->
                 <div id="selectionBox" class="selection-box"></div>
             </div>
+
+            <!-- 操作说明入口 -->
+            <button id="helpBtn" class="help-btn" title="操作说明">❓</button>
 
             <!-- 缩放控制 -->
             <div class="canvas-controls">
                 <button id="zoomOutBtn" class="btn btn-secondary">-</button>
                 <div class="zoom-control">
-                    <input type="range" id="zoomSlider" min="0.5" max="2" step="0.1" value="1">
+                    <input type="range" id="zoomSlider" min="0.1" max="2" step="0.1" value="1">
                     <span id="zoomValue">100%</span>
                 </div>
                 <button id="zoomInBtn" class="btn btn-secondary">+</button>
@@ -167,11 +173,11 @@
         </div>
     </div>
 
-    <div id="welcomeModal" class="modal" style="display: flex;">
+    <div id="welcomeModal" class="modal">
         <div class="modal-content">
             <span class="modal-close" id="closeWelcomeModal">&times;</span>
             <div class="modal-header">
-                <h2>欢迎使用无限画布技能树系统</h2>
+                <h2>操作说明</h2>
             </div>
             <div style="margin: 15px 0;">
                 <p>🎉 新增功能：关联高亮与视觉增强！</p>
@@ -181,8 +187,10 @@
                     <li>点击技能 → 选中并显示详细信息</li>
                     <li>双击技能 → 升级（如果父级已达标）</li>
                     <li>画布空白处按住左键拖动 → 框选技能</li>
-                    <li>按住Ctrl键框选 → 累加选中</li>
-                    <li>Ctrl+点击单个技能 → 切换选中状态</li>
+                    <li>Ctrl + 框选 / Ctrl + 点击 → 累加多选</li>
+                    <li>多选后拖动其中一个 → 批量移动</li>
+                    <li>空格 + 左键拖动 → 平移画布位置</li>
+                    <li>Ctrl + 鼠标滚轮 → 缩放整个画布（以鼠标位置为中心）</li>
                 </ul>
                 <p>新增视觉增强功能：</p>
                 <ul style="margin-left: 20px; margin-top: 8px;">
@@ -201,7 +209,7 @@
                     <li>支持导入/导出画布数据</li>
                 </ul>
             </div>
-            <button id="startBtn" class="btn btn-primary">开始使用</button>
+            <button id="startBtn" class="btn btn-primary">知道了</button>
         </div>
     </div>
 
@@ -223,7 +231,7 @@
     </div>
 
     <!-- 关联技能高亮提示 -->
-    <div id="highlightTooltip" class="highlight-tooltip">
+    <!-- <div id="highlightTooltip" class="highlight-tooltip">
         <div class="tooltip-header">
             <span>关联技能</span>
             <button id="closeHighlightTooltip" class="tooltip-close">×</button>
@@ -232,7 +240,7 @@
             <div id="parentSkillsList" class="related-list"></div>
             <div id="childSkillsList" class="related-list"></div>
         </div>
-    </div>
+    </div> -->
 
     <script src="script.js"></script>
 </body>

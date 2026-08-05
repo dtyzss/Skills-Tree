@@ -15,10 +15,23 @@ class SkillTreeManager {
         this.isDraggingSkill = false;
         this.draggedSkillId = null;
         this.dragOffset = { x: 0, y: 0 };
+        this.isBatchDragging = false;
+        this.batchDragOrigins = null;
+        this.batchDragAnchor = null;
+        this.didDragSkill = false;
+        this.dragStartPos = null;
+
+        // 空格+左键平移画布
+        this.isSpacePressed = false;
+        this.isPanning = false;
+        this.panStart = { x: 0, y: 0, scrollLeft: 0, scrollTop: 0 };
         
-        // 缩放因子（控制元素实际尺寸，0.5-2倍）
+        // 缩放因子（画布 CSS transform 缩放，0.1-2倍）
         this.scaleFactor = 1;
-        // 基础尺寸（缩放的基准）
+        this.minZoom = 0.1;
+        this.maxZoom = 2;
+        this.canvasSize = 5000;
+        // 基础尺寸（节点固定渲染尺寸，由画布缩放统一放大缩小）
         this.baseSizes = {
             nodeWidth: 120,
             nodeHeight: 140,
@@ -59,7 +72,6 @@ class SkillTreeManager {
         this.loadCanvasData(); // 加载多画布数据
         this.ensureDefaultCanvas(); // 确保有默认画布
         this.switchCanvas(this.currentCanvasId); // 切换到当前画布
-        this.checkFirstVisit();
         this.updateStatistics();
         this.bindLevelSliderEvent();
         this.bindCanvasZoomEvents();
@@ -71,6 +83,8 @@ class SkillTreeManager {
         this.initHighlightControls();
         this.initQuickActions();
         this.initSelectionBox();
+        this.initCanvasPanning();
+        this.applyCanvasZoom();
 
         // ========== 修复节点不可见：初始化画布滚动位置 ==========
         const canvasContainer = document.getElementById('canvasContainer');
@@ -432,19 +446,31 @@ class SkillTreeManager {
         this.selectionStart = { x: 0, y: 0 };
         this.selectionBox = document.getElementById('selectionBox');
         this.canvasContainer = document.getElementById('canvasContainer');
+        this.canvasScaler = document.getElementById('canvasScaler');
 
         if (!this.selectionBox || !this.canvasContainer) return;
 
-        // 鼠标按下开始框选
+        const isCanvasBlank = (target) => {
+            if (!target) return false;
+            return target === this.canvasContainer
+                || target === this.canvas
+                || target === this.canvasScaler
+                || target.classList?.contains('connection-line');
+        };
+
+        // 鼠标按下开始框选（空格按下时改为平移，不框选）
         this.canvasContainer.addEventListener('mousedown', (e) => {
-            // 只在画布空白处（非技能节点）且未按下Ctrl键时开始框选
-            if (e.target === this.canvasContainer || e.target === this.canvas) {
-                if (!e.ctrlKey) {
-                    this.selectedSkills.clear();
-                    this.renderSkillTree();
-                }
-                this.startSelection(e);
+            if (this.isSpacePressed || this.isPanning || e.button !== 0) return;
+            if (!isCanvasBlank(e.target)) return;
+
+            e.preventDefault();
+            // 未按 Ctrl/Meta 时清空已有选中；按住时累加选中
+            if (!(e.ctrlKey || e.metaKey)) {
+                this.selectedSkills.clear();
+                this.selectedSkill = null;
+                this.renderSkillTree();
             }
+            this.startSelection(e);
         });
 
         // 鼠标移动更新框选
@@ -455,11 +481,106 @@ class SkillTreeManager {
         });
 
         // 鼠标抬起结束框选
-        document.addEventListener('mouseup', (e) => {
+        document.addEventListener('mouseup', () => {
             if (this.isSelecting) {
                 this.endSelection();
             }
         });
+    }
+
+    /**
+     * 初始化空格+左键平移画布
+     */
+    initCanvasPanning() {
+        this.canvasContainer = this.canvasContainer || document.getElementById('canvasContainer');
+        if (!this.canvasContainer) return;
+
+        const isEditableTarget = (target) => {
+            if (!target) return false;
+            const tag = target.tagName;
+            return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+        };
+
+        document.addEventListener('keydown', (e) => {
+            if (e.code !== 'Space' && e.key !== ' ') return;
+            if (isEditableTarget(e.target)) return;
+            if (this.isSpacePressed) {
+                e.preventDefault();
+                return;
+            }
+            e.preventDefault();
+            this.isSpacePressed = true;
+            this.canvasContainer.classList.add('space-pan-ready');
+        });
+
+        document.addEventListener('keyup', (e) => {
+            if (e.code !== 'Space' && e.key !== ' ') return;
+            this.isSpacePressed = false;
+            this.canvasContainer.classList.remove('space-pan-ready');
+            if (this.isPanning) {
+                this.stopPanning();
+            }
+        });
+
+        // 窗口失焦时重置空格状态，避免卡住
+        window.addEventListener('blur', () => {
+            this.isSpacePressed = false;
+            this.canvasContainer.classList.remove('space-pan-ready');
+            if (this.isPanning) {
+                this.stopPanning();
+            }
+        });
+
+        this.canvasContainer.addEventListener('mousedown', (e) => {
+            if (!this.isSpacePressed || e.button !== 0) return;
+            e.preventDefault();
+            e.stopPropagation();
+            this.startPanning(e);
+        }, true);
+
+        document.addEventListener('mousemove', (e) => {
+            if (this.isPanning) {
+                this.updatePanning(e);
+            }
+        });
+
+        document.addEventListener('mouseup', () => {
+            if (this.isPanning) {
+                this.stopPanning();
+            }
+        });
+    }
+
+    startPanning(e) {
+        this.isPanning = true;
+        this.isSelecting = false;
+        if (this.selectionBox) {
+            this.selectionBox.style.display = 'none';
+        }
+        this.panStart = {
+            x: e.clientX,
+            y: e.clientY,
+            scrollLeft: this.canvasContainer.scrollLeft,
+            scrollTop: this.canvasContainer.scrollTop
+        };
+        this.canvasContainer.classList.add('is-panning');
+        this.canvasContainer.classList.remove('space-pan-ready');
+    }
+
+    updatePanning(e) {
+        if (!this.isPanning) return;
+        const dx = e.clientX - this.panStart.x;
+        const dy = e.clientY - this.panStart.y;
+        this.canvasContainer.scrollLeft = this.panStart.scrollLeft - dx;
+        this.canvasContainer.scrollTop = this.panStart.scrollTop - dy;
+    }
+
+    stopPanning() {
+        this.isPanning = false;
+        this.canvasContainer.classList.remove('is-panning');
+        if (this.isSpacePressed) {
+            this.canvasContainer.classList.add('space-pan-ready');
+        }
     }
 
     /**
@@ -510,47 +631,68 @@ class SkillTreeManager {
      */
     endSelection() {
         if (!this.isSelecting) return;
-        
+
+        // 先用样式尺寸计算选区（display:none 后 getBoundingClientRect 会变成 0）
+        const selLeft = parseFloat(this.selectionBox.style.left) || 0;
+        const selTop = parseFloat(this.selectionBox.style.top) || 0;
+        const selWidth = parseFloat(this.selectionBox.style.width) || 0;
+        const selHeight = parseFloat(this.selectionBox.style.height) || 0;
+
         this.isSelecting = false;
         this.selectionBox.style.display = 'none';
-        
-        // 获取框选区域
-        const selectionRect = this.selectionBox.getBoundingClientRect();
+
+        // 点击空白（几乎无拖动）不改变选中
+        if (selWidth < 3 && selHeight < 3) return;
+
+        const selection = {
+            left: selLeft,
+            top: selTop,
+            right: selLeft + selWidth,
+            bottom: selTop + selHeight
+        };
+
         const canvasRect = this.canvasContainer.getBoundingClientRect();
         const scrollLeft = this.canvasContainer.scrollLeft;
         const scrollTop = this.canvasContainer.scrollTop;
-        
-        // 转换坐标
-        const selection = {
-            left: selectionRect.left - canvasRect.left + scrollLeft,
-            top: selectionRect.top - canvasRect.top + scrollTop,
-            right: selectionRect.right - canvasRect.left + scrollLeft,
-            bottom: selectionRect.bottom - canvasRect.top + scrollTop
-        };
-        
-        // 查找在框选区域内的技能节点
+
         const skills = this.getCurrentSkills();
+        let added = false;
+
         skills.forEach(skill => {
-            const node = document.querySelector(`[data-skill-id="${skill.id}"]`);
-            if (node) {
-                const nodeRect = node.getBoundingClientRect();
-                const nodeCanvasPos = {
-                    left: nodeRect.left - canvasRect.left + scrollLeft,
-                    top: nodeRect.top - canvasRect.top + scrollTop,
-                    right: nodeRect.right - canvasRect.left + scrollLeft,
-                    bottom: nodeRect.bottom - canvasRect.top + scrollTop
-                };
-                
-                // 检查是否在框选区域内
-                if (nodeCanvasPos.left >= selection.left &&
-                    nodeCanvasPos.right <= selection.right &&
-                    nodeCanvasPos.top >= selection.top &&
-                    nodeCanvasPos.bottom <= selection.bottom) {
-                    
-                    this.toggleSkillSelection(skill.id, true);
-                }
+            const node = this.canvas?.querySelector(`[data-skill-id="${skill.id}"]`);
+            if (!node) return;
+
+            const nodeRect = node.getBoundingClientRect();
+            const nodeCanvasPos = {
+                left: nodeRect.left - canvasRect.left + scrollLeft,
+                top: nodeRect.top - canvasRect.top + scrollTop,
+                right: nodeRect.right - canvasRect.left + scrollLeft,
+                bottom: nodeRect.bottom - canvasRect.top + scrollTop
+            };
+
+            // 相交即选中（比完全包含更易用）
+            const intersects = !(
+                nodeCanvasPos.right < selection.left ||
+                nodeCanvasPos.left > selection.right ||
+                nodeCanvasPos.bottom < selection.top ||
+                nodeCanvasPos.top > selection.bottom
+            );
+
+            if (intersects) {
+                this.selectedSkills.add(skill.id);
+                added = true;
             }
         });
+
+        if (added) {
+            if (this.selectedSkills.size === 1) {
+                this.selectedSkill = Array.from(this.selectedSkills)[0];
+            } else {
+                this.selectedSkill = null;
+            }
+            this.renderSkillTree();
+            this.updateStatistics();
+        }
     }
 
     /**
@@ -560,14 +702,19 @@ class SkillTreeManager {
         if (!additive) {
             this.selectedSkills.clear();
             this.selectedSkill = skillId;
-        }
-        
-        if (this.selectedSkills.has(skillId)) {
+            this.selectedSkills.add(skillId);
+        } else if (this.selectedSkills.has(skillId)) {
             this.selectedSkills.delete(skillId);
+            if (this.selectedSkill === skillId) {
+                this.selectedSkill = this.selectedSkills.size
+                    ? Array.from(this.selectedSkills)[0]
+                    : null;
+            }
         } else {
             this.selectedSkills.add(skillId);
+            this.selectedSkill = skillId;
         }
-        
+
         this.renderSkillTree();
     }
 
@@ -908,6 +1055,7 @@ class SkillTreeManager {
         bindBtnEvent('cancelBtn', () => this.hideSkillModal());
         bindBtnEvent('closeWelcomeModal', () => this.hideWelcomeModal());
         bindBtnEvent('startBtn', () => this.hideWelcomeModal());
+        bindBtnEvent('helpBtn', () => this.showWelcomeModal());
         // 无限画布新增功能
         bindBtnEvent('showAllNodesBtn', () => this.showAllNodes());
         bindBtnEvent('centerSelectedNodeBtn', () => this.centerSelectedNode());
@@ -927,9 +1075,10 @@ class SkillTreeManager {
             importFile.addEventListener('change', (e) => this.importDataToCurrentCanvas(e));
         }
 
-        // 画布事件 - 技能节点拖拽
+        // 画布事件 - 技能节点拖拽（空格按下时优先平移画布）
         if (this.canvas) {
             this.canvas.addEventListener('mousedown', (e) => {
+                if (this.isSpacePressed || this.isPanning) return;
                 const skillNode = e.target.closest('.skill-node');
                 if (skillNode) {
                     this.startDraggingSkill(skillNode, e);
@@ -961,6 +1110,25 @@ class SkillTreeManager {
             }
         });
 
+        // 关闭/刷新标签页时：先保存最新数据，再弹出离开确认
+        window.addEventListener('beforeunload', (e) => {
+            this.saveCanvasData();
+            e.preventDefault();
+            // 现代浏览器会显示通用提示，自定义文案可能被忽略
+            e.returnValue = '请确认已保留最新数据后再关闭页面';
+            return e.returnValue;
+        });
+
+        // 部分移动端/后台场景补充保存
+        window.addEventListener('pagehide', () => {
+            this.saveCanvasData();
+        });
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'hidden') {
+                this.saveCanvasData();
+            }
+        });
+
         // 模态框外部点击关闭
         const bindModalOutsideClose = (modalId) => {
             const modal = document.getElementById(modalId);
@@ -982,15 +1150,7 @@ class SkillTreeManager {
      * 重置画布视图（修复：滚动到左上角而非中心）
      */
     resetView() {
-        this.scaleFactor = 1;
-        
-        // 更新缩放控件
-        const zoomSlider = document.getElementById('zoomSlider');
-        const zoomValue = document.getElementById('zoomValue');
-        if (zoomSlider && zoomValue) {
-            zoomSlider.value = 1;
-            zoomValue.textContent = `${Math.round(this.scaleFactor * 100)}%`;
-        }
+        this.setZoom(1);
 
         // 修复：重置画布滚动到左上角（确保能看到默认节点）
         const container = document.getElementById('canvasContainer');
@@ -1002,9 +1162,6 @@ class SkillTreeManager {
                 behavior: 'smooth'
             });
         }
-
-        // 重新渲染
-        this.renderSkillTree();
     }
 
     /**
@@ -1015,24 +1172,24 @@ class SkillTreeManager {
         const skills = this.getCurrentSkills();
         if (!container || skills.length === 0) return;
 
-        // 计算所有节点的边界范围
+        // 计算所有节点的边界范围（逻辑坐标 → 滚动坐标需乘 scale）
         let minX = Infinity, maxX = -Infinity;
         let minY = Infinity, maxY = -Infinity;
-        const nodeWidth = this.baseSizes.nodeWidth * this.scaleFactor;
-        const nodeHeight = this.baseSizes.nodeHeight * this.scaleFactor;
+        const s = this.scaleFactor;
 
         skills.forEach(skill => {
+            const size = this.getSkillNodeSize(skill.id);
             minX = Math.min(minX, skill.x);
-            maxX = Math.max(maxX, skill.x + nodeWidth);
+            maxX = Math.max(maxX, skill.x + size.width);
             minY = Math.min(minY, skill.y);
-            maxY = Math.max(maxY, skill.y + nodeHeight);
+            maxY = Math.max(maxY, skill.y + size.height);
         });
 
         // 计算画布需要滚动到的位置（让所有节点居中显示）
         const containerWidth = container.clientWidth;
         const containerHeight = container.clientHeight;
-        const centerX = (minX + maxX) / 2 - containerWidth / 2;
-        const centerY = (minY + maxY) / 2 - containerHeight / 2;
+        const centerX = ((minX + maxX) / 2) * s - containerWidth / 2;
+        const centerY = ((minY + maxY) / 2) * s - containerHeight / 2;
 
         // 平滑滚动到目标位置
         container.scrollTo({
@@ -1057,11 +1214,11 @@ class SkillTreeManager {
         const skill = skills.find(s => s.id === skillId);
         if (!container || !skill) return;
 
-        // 计算节点中心位置
-        const nodeWidth = this.baseSizes.nodeWidth * this.scaleFactor;
-        const nodeHeight = this.baseSizes.nodeHeight * this.scaleFactor;
-        const nodeCenterX = skill.x + nodeWidth / 2;
-        const nodeCenterY = skill.y + nodeHeight / 2;
+        // 计算节点中心位置（逻辑坐标 → 滚动坐标）
+        const size = this.getSkillNodeSize(skill.id);
+        const s = this.scaleFactor;
+        const nodeCenterX = (skill.x + size.width / 2) * s;
+        const nodeCenterY = (skill.y + size.height / 2) * s;
 
         // 计算容器滚动位置（让节点居中）
         const containerWidth = container.clientWidth;
@@ -1121,8 +1278,8 @@ class SkillTreeManager {
 
         // 滚动到技能节点位置（偏移 50px 避免贴边）
         container.scrollTo({
-            left: skill.x - 50,
-            top: skill.y - 50,
+            left: skill.x * this.scaleFactor - 50,
+            top: skill.y * this.scaleFactor - 50,
             behavior: 'smooth'
         });
     }
@@ -1135,16 +1292,38 @@ class SkillTreeManager {
         e.stopPropagation();
         this.isDraggingSkill = true;
         this.draggedSkillId = skillNode.getAttribute('data-skill-id');
-        
-        // 记录拖拽偏移量
+
+        // 记录拖拽偏移量（逻辑画布坐标）
         const rect = skillNode.getBoundingClientRect();
         this.dragOffset = {
-            x: e.clientX - rect.left,
-            y: e.clientY - rect.top
+            x: (e.clientX - rect.left) / this.scaleFactor,
+            y: (e.clientY - rect.top) / this.scaleFactor
         };
+
+        // 多选时拖动其中一个，批量移动全部选中技能
+        this.isBatchDragging = this.selectedSkills.has(this.draggedSkillId)
+            && this.selectedSkills.size > 1;
+
+        if (this.isBatchDragging) {
+            const skills = this.getCurrentSkills();
+            this.batchDragOrigins = {};
+            this.selectedSkills.forEach(id => {
+                const s = skills.find(item => item.id === id);
+                if (s) {
+                    this.batchDragOrigins[id] = { x: s.x, y: s.y };
+                }
+            });
+            const anchor = this.batchDragOrigins[this.draggedSkillId];
+            this.batchDragAnchor = anchor ? { x: anchor.x, y: anchor.y } : null;
+        } else {
+            this.batchDragOrigins = null;
+            this.batchDragAnchor = null;
+        }
 
         skillNode.style.zIndex = 100;
         document.body.style.cursor = 'grabbing';
+        this.didDragSkill = false;
+        this.dragStartPos = this.clientToCanvas(e.clientX, e.clientY);
     }
 
     /**
@@ -1158,18 +1337,35 @@ class SkillTreeManager {
         const skillNode = document.querySelector(`[data-skill-id="${this.draggedSkillId}"]`);
         if (!skill || !skillNode || !this.canvas) return;
 
-        const canvasRect = this.canvas.getBoundingClientRect();
-        // 无限画布：无边界限制，自由计算坐标
-        const x = e.clientX - canvasRect.left - this.dragOffset.x;
-        const y = e.clientY - canvasRect.top - this.dragOffset.y;
+        const pos = this.clientToCanvas(e.clientX, e.clientY);
+        if (this.dragStartPos) {
+            const moved = Math.abs(pos.x - this.dragStartPos.x) + Math.abs(pos.y - this.dragStartPos.y);
+            if (moved > 2) this.didDragSkill = true;
+        }
 
-        // 更新技能坐标
-        skill.x = x;
-        skill.y = y;
+        const x = pos.x - this.dragOffset.x;
+        const y = pos.y - this.dragOffset.y;
 
-        // 更新节点位置
-        skillNode.style.left = `${x}px`;
-        skillNode.style.top = `${y}px`;
+        if (this.isBatchDragging && this.batchDragOrigins && this.batchDragAnchor) {
+            const dx = x - this.batchDragAnchor.x;
+            const dy = y - this.batchDragAnchor.y;
+
+            this.selectedSkills.forEach(id => {
+                const origin = this.batchDragOrigins[id];
+                const s = skills.find(item => item.id === id);
+                const node = this.canvas.querySelector(`[data-skill-id="${id}"]`);
+                if (!origin || !s || !node) return;
+                s.x = origin.x + dx;
+                s.y = origin.y + dy;
+                node.style.left = `${s.x}px`;
+                node.style.top = `${s.y}px`;
+            });
+        } else {
+            skill.x = x;
+            skill.y = y;
+            skillNode.style.left = `${x}px`;
+            skillNode.style.top = `${y}px`;
+        }
 
         // 实时更新连接线
         this.drawConnections();
@@ -1185,17 +1381,18 @@ class SkillTreeManager {
         if (this.draggedSkillId) {
             const skillNode = document.querySelector(`[data-skill-id="${this.draggedSkillId}"]`);
             if (skillNode) skillNode.style.zIndex = '';
-            
+
             // 保存位置
             let skills = this.getCurrentSkills();
-            const skill = skills.find(s => s.id === this.draggedSkillId);
-            if (skill) {
-                this.setCurrentSkills(skills);
-            }
+            this.setCurrentSkills(skills);
         }
 
         this.isDraggingSkill = false;
         this.draggedSkillId = null;
+        this.isBatchDragging = false;
+        this.batchDragOrigins = null;
+        this.batchDragAnchor = null;
+        this.dragStartPos = null;
         document.body.style.cursor = '';
     }
 
@@ -1365,6 +1562,74 @@ class SkillTreeManager {
     }
 
     /**
+     * 应用画布 CSS 缩放（真正的相机缩放，而非改字体尺寸）
+     */
+    applyCanvasZoom() {
+        const scaler = document.getElementById('canvasScaler');
+        const canvas = this.canvas || document.getElementById('skillCanvas');
+        const size = this.canvasSize;
+        const s = this.scaleFactor;
+
+        if (scaler) {
+            scaler.style.width = `${size * s}px`;
+            scaler.style.height = `${size * s}px`;
+        }
+        if (canvas) {
+            canvas.style.transform = `scale(${s})`;
+        }
+    }
+
+    /**
+     * 设置画布缩放比例（可按鼠标锚点缩放）
+     */
+    setZoom(scale, anchorEvent = null) {
+        const container = document.getElementById('canvasContainer');
+        const zoomSlider = document.getElementById('zoomSlider');
+        const zoomValue = document.getElementById('zoomValue');
+        const oldScale = this.scaleFactor;
+        const newScale = Math.max(this.minZoom, Math.min(this.maxZoom, parseFloat(Number(scale).toFixed(1))));
+
+        if (!container || newScale === oldScale) {
+            if (zoomSlider) zoomSlider.value = this.scaleFactor;
+            if (zoomValue) zoomValue.textContent = `${Math.round(this.scaleFactor * 100)}%`;
+            return;
+        }
+
+        const rect = container.getBoundingClientRect();
+        const anchorX = anchorEvent
+            ? anchorEvent.clientX - rect.left
+            : container.clientWidth / 2;
+        const anchorY = anchorEvent
+            ? anchorEvent.clientY - rect.top
+            : container.clientHeight / 2;
+
+        // 缩放前，锚点对应的逻辑画布坐标
+        const logicX = (container.scrollLeft + anchorX) / oldScale;
+        const logicY = (container.scrollTop + anchorY) / oldScale;
+
+        this.scaleFactor = newScale;
+        this.applyCanvasZoom();
+
+        // 缩放后保持锚点内容不动
+        container.scrollLeft = logicX * newScale - anchorX;
+        container.scrollTop = logicY * newScale - anchorY;
+
+        if (zoomSlider) zoomSlider.value = this.scaleFactor;
+        if (zoomValue) zoomValue.textContent = `${Math.round(this.scaleFactor * 100)}%`;
+    }
+
+    /**
+     * 屏幕坐标转画布逻辑坐标
+     */
+    clientToCanvas(clientX, clientY) {
+        const canvasRect = this.canvas.getBoundingClientRect();
+        return {
+            x: (clientX - canvasRect.left) / this.scaleFactor,
+            y: (clientY - canvasRect.top) / this.scaleFactor
+        };
+    }
+
+    /**
      * 绑定缩放控制事件
      */
     bindCanvasZoomEvents() {
@@ -1372,6 +1637,7 @@ class SkillTreeManager {
         const zoomInBtn = document.getElementById('zoomInBtn');
         const zoomOutBtn = document.getElementById('zoomOutBtn');
         const zoomValue = document.getElementById('zoomValue');
+        const canvasContainer = document.getElementById('canvasContainer');
         if (!zoomSlider || !zoomValue) return;
 
         // 初始化显示
@@ -1380,28 +1646,32 @@ class SkillTreeManager {
 
         // 滑块缩放
         zoomSlider.addEventListener('input', () => {
-            this.scaleFactor = parseFloat(zoomSlider.value);
-            zoomValue.textContent = `${Math.round(this.scaleFactor * 100)}%`;
-            this.renderSkillTree();
+            this.setZoom(parseFloat(zoomSlider.value));
         });
 
         // 按钮缩放
         if (zoomInBtn) {
             zoomInBtn.addEventListener('click', () => {
-                this.scaleFactor = Math.min(2, parseFloat((this.scaleFactor + 0.1).toFixed(1)));
-                zoomSlider.value = this.scaleFactor;
-                zoomValue.textContent = `${Math.round(this.scaleFactor * 100)}%`;
-                this.renderSkillTree();
+                this.setZoom(this.scaleFactor + 0.1);
             });
         }
 
         if (zoomOutBtn) {
             zoomOutBtn.addEventListener('click', () => {
-                this.scaleFactor = Math.max(0.5, parseFloat((this.scaleFactor - 0.1).toFixed(1)));
-                zoomSlider.value = this.scaleFactor;
-                zoomValue.textContent = `${Math.round(this.scaleFactor * 100)}%`;
-                this.renderSkillTree();
+                this.setZoom(this.scaleFactor - 0.1);
             });
+        }
+
+        // Ctrl + 滚轮缩放画布（passive: false 才能拦截浏览器默认页面缩放）
+        if (canvasContainer) {
+            canvasContainer.addEventListener('wheel', (e) => {
+                if (!(e.ctrlKey || e.metaKey)) return;
+                e.preventDefault();
+                e.stopPropagation();
+
+                const delta = e.deltaY > 0 ? -0.1 : 0.1;
+                this.setZoom(this.scaleFactor + delta, e);
+            }, { passive: false });
         }
     }
 
@@ -1483,26 +1753,15 @@ class SkillTreeManager {
     }
 
     /**
-     * 检查首次访问并显示欢迎模态框
-     */
-    checkFirstVisit() {
-        const hasVisited = localStorage.getItem('multiCanvasSkillTreeVisited');
-        if (!hasVisited) {
-            localStorage.setItem('multiCanvasSkillTreeVisited', 'true');
-            setTimeout(() => this.showWelcomeModal(), 500);
-        }
-    }
-
-    /**
-     * 显示欢迎模态框
+     * 显示操作说明模态框
      */
     showWelcomeModal() {
         const modal = document.getElementById('welcomeModal');
-        if (modal) modal.style.display = 'block';
+        if (modal) modal.style.display = 'flex';
     }
 
     /**
-     * 隐藏欢迎模态框
+     * 隐藏操作说明模态框
      */
     hideWelcomeModal() {
         const modal = document.getElementById('welcomeModal');
@@ -1633,16 +1892,8 @@ class SkillTreeManager {
         } 
         // 添加新技能（修复：默认坐标改为左上角200px）
         else {
-            // 修复：基于画布实际尺寸计算默认坐标，且让节点出现在可视区域
+            // 默认位置：画布左上角附近（逻辑坐标，与缩放无关）
             const canvasContainer = document.getElementById('canvasContainer');
-            // 画布实际尺寸（5000x5000）
-            const canvasWidth = 5000;
-            const canvasHeight = 5000;
-            // 缩放后的节点尺寸
-            const nodeWidth = this.baseSizes.nodeWidth * this.scaleFactor;
-            const nodeHeight = this.baseSizes.nodeHeight * this.scaleFactor;
-
-            // 默认位置：画布左上角偏移 200px（确保在可视区域）
             let x = 200;
             let y = 200;
 
@@ -1911,18 +2162,33 @@ class SkillTreeManager {
         // 获取当前画布的技能
         const skills = this.getCurrentSkills();
 
-        // 先绘制连接线
-        this.drawConnections();
-
-        // 绘制所有技能节点
+        // 先绘制节点（高度随文字自适应），再按实际尺寸画连线
         skills.forEach(skill => {
             this.createSkillElement(skill);
         });
+        this.drawConnections();
 
         // 更新关联技能高亮
         if (this.highlightMode && this.highlightedSkills.size > 0) {
             this.updateHighlight();
         }
+    }
+
+    /**
+     * 获取节点实际尺寸（自适应高度后用于连线/居中）
+     */
+    getSkillNodeSize(skillId) {
+        const node = this.canvas?.querySelector(`[data-skill-id="${skillId}"]`);
+        if (node) {
+            return {
+                width: node.offsetWidth || this.baseSizes.nodeWidth,
+                height: node.offsetHeight || this.baseSizes.nodeHeight
+            };
+        }
+        return {
+            width: this.baseSizes.nodeWidth,
+            height: this.baseSizes.nodeHeight
+        };
     }
 
     /**
@@ -1935,12 +2201,11 @@ class SkillTreeManager {
         const isSelected = this.selectedSkill === skill.id || this.selectedSkills.has(skill.id);
         const isHighlighted = this.highlightedSkills.has(skill.id);
         
-        // 计算缩放后的尺寸
-        const nodeWidth = this.baseSizes.nodeWidth * this.scaleFactor;
-        const nodeHeight = this.baseSizes.nodeHeight * this.scaleFactor;
-        const iconSize = this.baseSizes.iconSize * this.scaleFactor;
-        const fontSize = this.baseSizes.fontSize * this.scaleFactor;
-        const starSize = this.baseSizes.starSize * this.scaleFactor;
+        // 固定宽度，高度随内容增高（完整显示技能名与锁定提示）
+        const nodeWidth = this.baseSizes.nodeWidth;
+        const iconSize = this.baseSizes.iconSize;
+        const fontSize = this.baseSizes.fontSize;
+        const starSize = this.baseSizes.starSize;
 
         // 创建节点元素
         const node = document.createElement('div');
@@ -1951,9 +2216,10 @@ class SkillTreeManager {
         node.style.left = `${skill.x}px`;
         node.style.top = `${skill.y}px`;
         node.style.width = `${nodeWidth}px`;
-        node.style.height = `${nodeHeight}px`;
-        node.style.borderRadius = `${16 * this.scaleFactor}px`;
-        node.style.padding = `${12 * this.scaleFactor}px`;
+        node.style.minHeight = `${this.baseSizes.nodeHeight}px`;
+        node.style.height = 'auto';
+        node.style.borderRadius = `16px`;
+        node.style.padding = `12px`;
         node.style.display = 'flex';
         node.style.flexDirection = 'column';
         node.style.alignItems = 'center';
@@ -1964,18 +2230,18 @@ class SkillTreeManager {
         // 设置背景样式
         if (isLocked) {
             node.style.background = 'linear-gradient(135deg, #F5F5F5 0%, #E8E8E8 100%)';
-            node.style.border = `${2 * this.scaleFactor}px solid #E0E0E0`;
+            node.style.border = `2px solid #E0E0E0`;
         } else if (skill.completed) {
             node.style.background = 'linear-gradient(135deg, #4A90E2 0%, #5C6BC0 100%)';
-            node.style.border = `${2 * this.scaleFactor}px solid #357ABD`;
+            node.style.border = `2px solid #357ABD`;
             node.style.color = '#FFFFFF';
         } else {
             node.style.background = 'linear-gradient(135deg, #D9E8FF 0%, #E8F0FF 100%)';
-            node.style.border = `${2 * this.scaleFactor}px solid #4A90E2`;
+            node.style.border = `2px solid #4A90E2`;
         }
 
         // 生成星级HTML（极致紧凑）
-        const starGap = 1 * this.scaleFactor;
+        const starGap = 1;
         const level = skill.level || 0;
         let starsHtml = '';
         for (let i = 1; i <= 5; i++) {
@@ -1983,16 +2249,16 @@ class SkillTreeManager {
         }
 
         // 锁定提示
-        const lockTip = isLocked ? `<small style="font-size: ${fontSize * 0.7}px; color: #FF6B6B; margin-top: 4px; display: block;">（无法点亮）</small>` : '';
+        const lockTip = isLocked ? `<small class="skill-lock-tip" style="font-size: ${fontSize * 0.7}px; color: #FF6B6B; margin-top: 4px; display: block; line-height: 1.2;">（无法点亮）</small>` : '';
 
         // 节点内容
         node.innerHTML = `
-            <div class="skill-icon-wrapper" style="font-size: ${iconSize}px; width: ${iconSize}px; height: ${iconSize}px;">
+            <div class="skill-icon-wrapper" style="font-size: ${iconSize}px; width: ${iconSize}px; height: ${iconSize}px; flex-shrink: 0;">
                 <span class="skill-icon">${skill.icon || '🎯'}</span>
             </div>
-            <div class="skill-name" style="font-size: ${fontSize}px; margin-bottom: ${6 * this.scaleFactor}px; font-weight: 500; line-height: 1.2;">${skill.name}</div>
-            <div class="skill-stars" style="margin: ${8 * this.scaleFactor}px 0; display: flex; justify-content: center; align-items: center; padding: 0 ${4 * this.scaleFactor}px;">${starsHtml}</div>
-            <div class="skill-level" style="font-size: ${fontSize * 0.85}px; margin-top: ${2 * this.scaleFactor}px; opacity: 0.9;">${this.getLevelInfo(level).name}</div>
+            <div class="skill-name" style="font-size: ${fontSize}px; margin-bottom: 6px; font-weight: 500; line-height: 1.25;">${skill.name}</div>
+            <div class="skill-stars" style="margin: 6px 0; display: flex; justify-content: center; align-items: center; padding: 0 4px; flex-shrink: 0;">${starsHtml}</div>
+            <div class="skill-level" style="font-size: ${fontSize * 0.85}px; margin-top: 2px; opacity: 0.9; flex-shrink: 0; line-height: 1.2;">${this.getLevelInfo(level).name}</div>
             ${lockTip}
         `;
 
@@ -2003,7 +2269,7 @@ class SkillTreeManager {
             iconWrapper.style.display = 'flex';
             iconWrapper.style.alignItems = 'center';
             iconWrapper.style.justifyContent = 'center';
-            iconWrapper.style.marginBottom = `${8 * this.scaleFactor}px`;
+            iconWrapper.style.marginBottom = `6px`;
             
             if (isLocked) {
                 iconWrapper.style.background = '#EEEEEE';
@@ -2020,6 +2286,11 @@ class SkillTreeManager {
         // 绑定事件
         node.addEventListener('click', (e) => {
             e.stopPropagation();
+            // 拖拽结束后会冒泡出 click，避免清掉多选
+            if (this.didDragSkill) {
+                this.didDragSkill = false;
+                return;
+            }
             if (this.isMultiSelectMode) {
                 this.toggleSkillSelection(skill.id, true);
             } else {
@@ -2084,8 +2355,8 @@ class SkillTreeManager {
                 const line = document.createElement('div');
                 line.className = 'connection-line';
 
-                // 计算缩放后的线宽
-                const lineWidth = this.baseSizes.lineWidth * this.scaleFactor;
+                // 线宽使用基准尺寸（随画布 CSS 缩放）
+                const lineWidth = this.baseSizes.lineWidth;
 
                 // 检查父级是否达标
                 const parentLevelValid = parent.level >= 2;
@@ -2101,12 +2372,12 @@ class SkillTreeManager {
                 if (isHighlighted) {
                     line.classList.add('related-highlight');
                     line.style.background = 'linear-gradient(90deg, #9C27B0 0%, #BA68C8 100%)';
-                    line.style.boxShadow = `0 ${2 * this.scaleFactor}px ${8 * this.scaleFactor}px rgba(156, 39, 176, 0.2)`;
+                    line.style.boxShadow = `0 2px 8px rgba(156, 39, 176, 0.2)`;
                     line.style.height = `${lineWidth * 1.4}px`;
                 } else if (allParentsValid) {
                     line.classList.add('active');
                     line.style.background = 'linear-gradient(90deg, #4A90E2 0%, #5C6BC0 100%)';
-                    line.style.boxShadow = `0 ${2 * this.scaleFactor}px ${8 * this.scaleFactor}px rgba(74, 144, 226, 0.2)`;
+                    line.style.boxShadow = `0 2px 8px rgba(74, 144, 226, 0.2)`;
                     line.style.height = `${lineWidth * 1.2}px`;
                 } else if (parentLevelValid) {
                     line.style.background = 'linear-gradient(90deg, #88C0E8 0%, #90CAF9 100%)';
@@ -2119,16 +2390,14 @@ class SkillTreeManager {
                     line.style.height = `${lineWidth}px`;
                 }
 
-                // 计算节点中心坐标
-                const parentNodeWidth = this.baseSizes.nodeWidth * this.scaleFactor;
-                const parentNodeHeight = this.baseSizes.nodeHeight * this.scaleFactor;
-                const childNodeWidth = this.baseSizes.nodeWidth * this.scaleFactor;
-                const childNodeHeight = this.baseSizes.nodeHeight * this.scaleFactor;
+                // 按节点实际尺寸计算中心（高度随文字变化）
+                const parentSize = this.getSkillNodeSize(parent.id);
+                const childSize = this.getSkillNodeSize(skill.id);
 
-                const parentX = parent.x + parentNodeWidth / 2;
-                const parentY = parent.y + parentNodeHeight / 2;
-                const childX = skill.x + childNodeWidth / 2;
-                const childY = skill.y + childNodeHeight / 2;
+                const parentX = parent.x + parentSize.width / 2;
+                const parentY = parent.y + parentSize.height / 2;
+                const childX = skill.x + childSize.width / 2;
+                const childY = skill.y + childSize.height / 2;
 
                 // 计算线的长度和角度
                 const dx = childX - parentX;
